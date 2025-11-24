@@ -59,6 +59,12 @@ namespace TunnelRelay.UI.StateManagement
         public bool EnableCredentialEncryption { get; set; } = true;
 
         /// <summary>
+        /// Gets or sets a value indicating whether to use Azure AD (RBAC) authentication instead of shared access keys.
+        /// </summary>
+        [JsonProperty(PropertyName = "useAzureADAuthentication")]
+        public bool UseAzureADAuthentication { get; set; } = true;
+
+        /// <summary>
         /// Gets or sets the hybrid connection shared key.
         /// </summary>
         [JsonIgnore]
@@ -66,6 +72,11 @@ namespace TunnelRelay.UI.StateManagement
         {
             get
             {
+                if (this.relaySharedKeyBytes == null || this.relaySharedKeyBytes.Length == 0)
+                {
+                    return null;
+                }
+
                 if (this.EnableCredentialEncryption)
                 {
                     return Convert.ToBase64String(DataProtection.Unprotect(this.relaySharedKeyBytes));
@@ -78,6 +89,12 @@ namespace TunnelRelay.UI.StateManagement
 
             set
             {
+                if (string.IsNullOrEmpty(value))
+                {
+                    this.relaySharedKeyBytes = null;
+                    return;
+                }
+
                 if (this.EnableCredentialEncryption)
                 {
                     this.relaySharedKeyBytes = DataProtection.Protect(Convert.FromBase64String(value));
@@ -151,6 +168,26 @@ namespace TunnelRelay.UI.StateManagement
             applicationData.relaySharedKeyBytes = DataProtection.Unprotect(applicationData.relaySharedKeyBytes);
 
             return JsonConvert.SerializeObject(applicationData);
+        }
+
+        /// <summary>
+        /// Gets a value indicating whether the relaySharedKey should be serialized.
+        /// </summary>
+        /// <returns>True if should serialize, false otherwise.</returns>
+        public bool ShouldSerializerelaySharedKeyBytes()
+        {
+            // Only serialize shared key when NOT using Azure AD authentication
+            return !this.UseAzureADAuthentication && this.relaySharedKeyBytes != null && this.relaySharedKeyBytes.Length > 0;
+        }
+
+        /// <summary>
+        /// Gets a value indicating whether the HybridConnectionKeyName should be serialized.
+        /// </summary>
+        /// <returns>True if should serialize, false otherwise.</returns>
+        public bool ShouldSerializeHybridConnectionKeyName()
+        {
+            // Only serialize key name when NOT using Azure AD authentication
+            return !this.UseAzureADAuthentication && !string.IsNullOrEmpty(this.HybridConnectionKeyName);
         }
 
         /// <summary>

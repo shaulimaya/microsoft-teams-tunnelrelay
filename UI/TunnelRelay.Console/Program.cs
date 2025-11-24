@@ -67,7 +67,7 @@ namespace TunnelRelay.Console
 
             CommandOption serviceAddressOption = commandLineApplication.Option(
                 "-Address | --ServiceAddress",
-                "Endpoint to route requests to. Example http://localhost:4200",
+                "Endpoint to route requests to. Default http://localhost:8080",
                 CommandOptionType.SingleValue);
 
             CommandOption deleteConfigurationOption = commandLineApplication.Option(
@@ -83,6 +83,16 @@ namespace TunnelRelay.Console
             CommandOption disableLoggingOption = commandLineApplication.Option(
                 "-NoLog | --DisableLogging",
                 "Disables logging for the application. If you going to run this for a very long time, it might be better to disable logging to not overrun disk space.",
+                CommandOptionType.NoValue);
+
+            CommandOption useAzureADOption = commandLineApplication.Option(
+                "-UseAzureAD | --UseAzureADAuthentication",
+                "Use Azure AD (RBAC) authentication instead of shared access keys. Requires Azure Relay Data Sender and Azure Relay Data Receiver roles. This is the default.",
+                CommandOptionType.NoValue);
+
+            CommandOption useSharedKeyOption = commandLineApplication.Option(
+                "-UseSharedKey | --UseSharedAccessKey",
+                "Use shared access key authentication instead of Azure AD (RBAC). Requires KeyName and Key parameters.",
                 CommandOptionType.NoValue);
 
             commandLineApplication.HelpOption("-h|--help|-?");
@@ -126,16 +136,29 @@ namespace TunnelRelay.Console
                 {
                     bool paramsPresent = true;
 
-                    if (string.IsNullOrEmpty(relaySharedKeyNameOption.Value()))
+                    // Default to Azure AD unless explicitly using shared key
+                    bool useAzureAD = !useSharedKeyOption.HasValue();
+
+                    // If user explicitly set both options, that's an error
+                    if (useAzureADOption.HasValue() && useSharedKeyOption.HasValue())
                     {
-                        Console.Error.WriteLine("Missing required Relay shared key name");
-                        paramsPresent = false;
+                        Console.Error.WriteLine("Cannot use both --UseAzureADAuthentication and --UseSharedAccessKey. Choose one authentication method.");
+                        return -1;
                     }
 
-                    if (string.IsNullOrEmpty(relaySharedKeyOption.Value()))
+                    if (!useAzureAD)
                     {
-                        Console.Error.WriteLine("Missing required Relay shared key");
-                        paramsPresent = false;
+                        if (string.IsNullOrEmpty(relaySharedKeyNameOption.Value()))
+                        {
+                            Console.Error.WriteLine("Missing required Relay shared key name when using --UseSharedAccessKey");
+                            paramsPresent = false;
+                        }
+
+                        if (string.IsNullOrEmpty(relaySharedKeyOption.Value()))
+                        {
+                            Console.Error.WriteLine("Missing required Relay shared key when using --UseSharedAccessKey");
+                            paramsPresent = false;
+                        }
                     }
 
                     if (string.IsNullOrEmpty(connectionNameOption.Value()))
@@ -155,13 +178,23 @@ namespace TunnelRelay.Console
                         return -1;
                     }
 
+                    if (useAzureAD)
+                    {
+                        Console.WriteLine("Using Azure AD (RBAC) authentication. Make sure you have the required roles assigned.");
+                    }
+                    else
+                    {
+                        Console.WriteLine("Using Shared Access Key authentication.");
+                    }
+
                     applicationData = new ApplicationData
                     {
-                        HybridConnectionKeyName = relaySharedKeyNameOption.Value(),
+                        HybridConnectionKeyName = useAzureAD ? null : relaySharedKeyNameOption.Value(),
                         HybridConnectionName = connectionNameOption.Value(),
-                        HybridConnectionSharedKey = relaySharedKeyOption.Value(),
+                        HybridConnectionSharedKey = useAzureAD ? null : relaySharedKeyOption.Value(),
                         HybridConnectionUrl = relayUrlOption.Value(),
                         RedirectionUrl = serviceAddressOption.Value(),
+                        UseAzureADAuthentication = useAzureAD,
                     };
                 }
                 else if (File.Exists(Program.SettingsFileName))
@@ -197,6 +230,7 @@ namespace TunnelRelay.Console
                     hybridConnectionOptions.AzureRelayKeyName = applicationData.HybridConnectionKeyName;
                     hybridConnectionOptions.AzureRelaySharedKey = applicationData.HybridConnectionSharedKey;
                     hybridConnectionOptions.AzureRelayUrlHost = applicationData.HybridConnectionUrl;
+                    hybridConnectionOptions.UseAzureADAuthentication = applicationData.UseAzureADAuthentication;
                 });
 
                 if (string.IsNullOrEmpty(applicationData.RedirectionUrl))
@@ -410,7 +444,7 @@ namespace TunnelRelay.Console
 
             if (string.IsNullOrEmpty(redirectionUrl))
             {
-                Console.Write("Enter the endpoint to route requests to. Example http://localhost:4200 ");
+                Console.Write("Enter the endpoint to route requests to. Default http://localhost:8080 ");
                 redirectionUrl = Console.ReadLine();
             }
 

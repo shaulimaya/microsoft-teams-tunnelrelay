@@ -12,6 +12,8 @@ namespace TunnelRelay.Core
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
+    using Azure.Core;
+    using Azure.Identity;
     using Microsoft.Azure.Relay;
     using Microsoft.Extensions.Options;
 
@@ -56,24 +58,44 @@ namespace TunnelRelay.Core
                 throw new ArgumentNullException(nameof(hybridConnectionManagerOptions), "Connection path can't be null or empty.");
             }
 
-            if (string.IsNullOrEmpty(hybridConnectionManagerOptions.Value.AzureRelayKeyName))
+            // Validate authentication configuration
+            if (hybridConnectionManagerOptions.Value.UseAzureADAuthentication)
             {
-                throw new ArgumentNullException(nameof(hybridConnectionManagerOptions), "Relay Key Name can't be null or empty.");
+                // Azure AD authentication - no shared key required
+                Uri endpoint = new Uri($"sb://{hybridConnectionManagerOptions.Value.AzureRelayUrlHost}/{hybridConnectionManagerOptions.Value.ConnectionPath}");
+                TokenProvider tokenProvider = TokenProvider.CreateAzureActiveDirectoryTokenProvider(
+                    async (audience, authority, state) =>
+                    {
+                        var credential = new DefaultAzureCredential();
+                        var tokenRequestContext = new TokenRequestContext(new[] { $"{audience}/.default" });
+                        var token = await credential.GetTokenAsync(tokenRequestContext, default).ConfigureAwait(false);
+                        return token.Token;
+                    },
+                    $"https://{hybridConnectionManagerOptions.Value.AzureRelayUrlHost}");
+                this.hybridConnectionListener = new HybridConnectionListener(endpoint, tokenProvider);
             }
-
-            if (string.IsNullOrEmpty(hybridConnectionManagerOptions.Value.AzureRelaySharedKey))
+            else
             {
-                throw new ArgumentNullException(nameof(hybridConnectionManagerOptions), "Shared key can't be null or empty.");
-            }
+                // Shared Access Key authentication - validate required fields
+                if (string.IsNullOrEmpty(hybridConnectionManagerOptions.Value.AzureRelayKeyName))
+                {
+                    throw new ArgumentNullException(nameof(hybridConnectionManagerOptions), "Relay Key Name can't be null or empty when not using Azure AD authentication.");
+                }
 
-            string connectionString = string.Format(
-                CultureInfo.InvariantCulture,
-                ConnectionStringFormat,
-                hybridConnectionManagerOptions.Value.AzureRelayUrlHost,
-                hybridConnectionManagerOptions.Value.AzureRelayKeyName,
-                hybridConnectionManagerOptions.Value.AzureRelaySharedKey,
-                hybridConnectionManagerOptions.Value.ConnectionPath);
-            this.hybridConnectionListener = new HybridConnectionListener(connectionString);
+                if (string.IsNullOrEmpty(hybridConnectionManagerOptions.Value.AzureRelaySharedKey))
+                {
+                    throw new ArgumentNullException(nameof(hybridConnectionManagerOptions), "Shared key can't be null or empty when not using Azure AD authentication.");
+                }
+
+                string connectionString = string.Format(
+                    CultureInfo.InvariantCulture,
+                    ConnectionStringFormat,
+                    hybridConnectionManagerOptions.Value.AzureRelayUrlHost,
+                    hybridConnectionManagerOptions.Value.AzureRelayKeyName,
+                    hybridConnectionManagerOptions.Value.AzureRelaySharedKey,
+                    hybridConnectionManagerOptions.Value.ConnectionPath);
+                this.hybridConnectionListener = new HybridConnectionListener(connectionString);
+            }
 
             // Figure out the prefix.
             this.relayUrl = $"sb://{hybridConnectionManagerOptions.Value.AzureRelayUrlHost}/{hybridConnectionManagerOptions.Value.ConnectionPath}";
